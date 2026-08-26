@@ -6,6 +6,7 @@ namespace Switon\Llm\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionProperty;
 use Switon\Ai\Charter;
 use Switon\Ai\Completion;
 use Switon\Ai\LlmInterface;
@@ -14,8 +15,10 @@ use Switon\Ai\Message\UserMessage;
 use Switon\Ai\Thread;
 use Switon\Ai\Turn;
 use Switon\Ai\TurnStatus;
+use Switon\Llm\AbstractLlm;
 use Switon\Llm\Anthropic;
 use Switon\Llm\Exception\ConfigurationException;
+use Switon\Llm\Http\Client;
 use Switon\Llm\Http\ClientInterface;
 use Switon\Llm\LlmDiscovery;
 use Switon\Llm\LlmDiscoveryInterface;
@@ -52,7 +55,8 @@ YAML,
         $this->assertTrue($providers->has('main'));
         $this->assertTrue($providers->has('openai/default'));
         $this->assertSame('openai/default', $providers->get('main')->model()->id);
-        $this->assertSame($llm, $providers->get('main'));
+        $this->assertNotSame($llm, $providers->get('main'));
+        $this->assertNotSame($providers->all()['main'], $llm);
         $this->assertSame('openai/default', $providers->get('')->model()->id);
         $this->assertSame('openai/default', $providers->get('openai/default')->model()->id);
         $this->assertSame(['openai/default', 'main'], array_keys($providers->all()));
@@ -199,7 +203,8 @@ YAML,
             ],
         ]);
         $catalog = $providers->all();
-        $this->assertSame(['bigmodel/glm-flash' => $providers->get('bigmodel/glm-flash')], $catalog);
+        $this->assertSame(['bigmodel/glm-flash'], array_keys($catalog));
+        $this->assertNotSame($catalog['bigmodel/glm-flash'], $providers->get('bigmodel/glm-flash'));
         $record = $catalog['bigmodel/glm-flash']->model();
         $this->assertSame('bigmodel/glm-flash', $record->id);
         $this->assertSame('glm-4-flash', $record->model);
@@ -645,6 +650,58 @@ YAML,
         $this->expectException(ConfigurationException::class);
         $this->expectExceptionMessage($message);
         $this->discover(['file' => $home . '/.switon/llm.yml']);
+    }
+
+    public function testEachModelOwnsItsClientAndProxy(): void
+    {
+        $home = $this->prepareHome([
+            '.switon/llm.yml' => <<<'YAML'
+providers:
+  proxied:
+    apiKey: 'sk-test'
+    baseUrl: 'http://proxied.test/v1'
+    proxy: 'http://127.0.0.1:3128'
+    models:
+      default:
+        model: 'gpt-test'
+  direct:
+    apiKey: 'sk-test'
+    baseUrl: 'http://direct.test/v1'
+    models:
+      default:
+        model: 'gpt-test'
+YAML,
+        ]);
+        $catalog = $this->discover(['file' => $home . '/.switon/llm.yml'])->all();
+
+        $proxied = $this->httpClientOf($catalog['proxied/default']);
+        $direct = $this->httpClientOf($catalog['direct/default']);
+
+        $this->assertInstanceOf(Client::class, $proxied);
+        $this->assertInstanceOf(Client::class, $direct);
+        // One client per model: a shared one would put two models on one socket.
+        $this->assertNotSame($proxied, $direct);
+        $this->assertSame('http://127.0.0.1:3128', $this->proxyOf($proxied));
+        $this->assertNull($this->proxyOf($direct));
+        // A copy opens its own client as well.
+        $this->assertNotSame($direct, $this->httpClientOf(clone $catalog['direct/default']));
+    }
+
+    protected function httpClientOf(LlmInterface $llm): ClientInterface
+    {
+        $client = (new ReflectionProperty(AbstractLlm::class, 'httpClient'))->getValue($llm);
+        if (!$client instanceof ClientInterface) {
+            $this->fail('LLM has no HTTP client.');
+        }
+
+        return $client;
+    }
+
+    protected function proxyOf(ClientInterface $client): ?string
+    {
+        $proxy = (new ReflectionProperty($client, 'proxy'))->getValue($client);
+
+        return is_string($proxy) ? $proxy : null;
     }
 
     protected function stubHttp(): StubHttpClient

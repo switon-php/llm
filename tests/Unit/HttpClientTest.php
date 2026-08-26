@@ -121,6 +121,94 @@ class HttpClientTest extends TestCase
         $this->assertCount(0, $dispatcher->getEventsByClass(HttpRequested::class));
     }
 
+    public function testKeepAliveReusesOneConnection(): void
+    {
+        $url = $this->keepAliveUrl(2);
+        $httpClient = $this->make(Client::class);
+
+        $first = $httpClient->post($url, ['Content-Type' => 'application/json'], '{"n":1}');
+        $second = $httpClient->post($url, ['Content-Type' => 'application/json'], '{"n":2}');
+
+        $this->assertSame('one', $first->body);
+        $this->assertSame('two', $second->body);
+    }
+
+    public function testCloneDoesNotTakeTheParentSocket(): void
+    {
+        $url = $this->keepAliveUrl(2);
+        $httpClient = $this->make(Client::class);
+        $this->assertSame('one', $httpClient->post($url, [], '{}')->body);
+        $copy = clone $httpClient;
+        $this->assertSame('two', $httpClient->post($url, [], '{}')->body);
+        unset($copy);
+    }
+
+    public function testBytesPastTheFrameDropTheSocket(): void
+    {
+        [$url, $marker] = $this->overflowUrl();
+        $httpClient = $this->make(Client::class);
+
+        $first = $httpClient->post($url, [], '{}');
+        $second = $httpClient->post($url, [], '{}');
+
+        $this->assertSame('one', $first->body);
+        $this->assertSame('two', $second->body);
+        $this->assertSame('closed', trim((string) file_get_contents($marker)));
+    }
+
+    public function testReusedSocketClosedBeforeHeadersOpensOnceMore(): void
+    {
+        $url = $this->staleReuseUrl();
+        $httpClient = $this->make(Client::class);
+
+        $this->assertSame('one', $httpClient->post($url, [], '{}')->body);
+        $this->assertSame('two', $httpClient->post($url, [], '{}')->body);
+    }
+
+    public function testWriteIdleTimeoutAbortsWhenThePeerStopsReading(): void
+    {
+        $url = $this->stallUrl();
+        $httpClient = $this->make(Client::class);
+        $started = microtime(true);
+
+        try {
+            $httpClient->post($url, [], str_repeat('x', 512 * 1024), 1);
+            $this->fail('Expected HttpTransportException on a stalled write.');
+        } catch (HttpTransportException $e) {
+            $this->assertSame('LLM HTTP stream idle timeout.', $e->getMessage());
+        }
+
+        $this->assertLessThan(3.0, microtime(true) - $started);
+    }
+
+    public function testPostSendsAnAbsoluteUriThroughAnHttpProxy(): void
+    {
+        $origin = $this->httpUrl("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\nproxied");
+        [$proxy, $log] = $this->proxyUrl();
+        $httpClient = $this->make(Client::class, ['proxy' => $proxy]);
+
+        $response = $httpClient->post($origin, ['Content-Type' => 'application/json'], '{}', 60);
+
+        $this->assertSame('proxied', $response->body);
+        $this->assertStringContainsString('POST http://127.0.0.1:', (string) file_get_contents($log));
+    }
+
+    public function testStreamOpensAConnectTunnelForAnHttpsTarget(): void
+    {
+        [$proxy, $log] = $this->proxyUrl();
+        $httpClient = $this->make(Client::class, ['proxy' => $proxy]);
+
+        try {
+            $httpClient->stream('https://example.test/v1/messages', [], '{}', 5, static function (string $line): void {
+            });
+            $this->fail('Expected HttpTransportException.');
+        } catch (HttpTransportException) {
+        }
+
+        $log = (string) file_get_contents($log);
+        $this->assertStringContainsString('CONNECT example.test:443 HTTP/1.1', $log);
+    }
+
     public function testPostDispatchesHttpFailedWhenTheConnectionFails(): void
     {
         $httpClient = $this->make(Client::class);
@@ -130,13 +218,13 @@ class HttpClientTest extends TestCase
             $httpClient->post('http://127.0.0.1:1/', [], '{}', 1);
             $this->fail('Expected HttpTransportException.');
         } catch (HttpTransportException $e) {
-            $this->assertSame('LLM HTTP stream failed to open.', $e->getMessage());
+            $this->assertMatchesRegularExpression('/^LLM HTTP stream failed to open \(.+\)\.$/', $e->getMessage());
         }
 
         $failed = $dispatcher->getEventsByClass(HttpFailed::class);
         $this->assertCount(1, $failed);
         $this->assertNull($failed[0]->response);
-        $this->assertSame('LLM HTTP stream failed to open.', $failed[0]->error->getMessage());
+        $this->assertMatchesRegularExpression('/^LLM HTTP stream failed to open \(.+\)\.$/', $failed[0]->error->getMessage());
     }
 
     public function testPostDispatchesHttpFailedWhenTheHostRefuses(): void
@@ -148,13 +236,13 @@ class HttpClientTest extends TestCase
             $httpClient->post('http://127.0.0.1:1/', [], '{}', 1);
             $this->fail('Expected HttpTransportException.');
         } catch (HttpTransportException $e) {
-            $this->assertSame('LLM HTTP stream failed to open.', $e->getMessage());
+            $this->assertMatchesRegularExpression('/^LLM HTTP stream failed to open \(.+\)\.$/', $e->getMessage());
         }
 
         $failed = $dispatcher->getEventsByClass(HttpFailed::class);
         $this->assertCount(1, $failed);
         $this->assertNull($failed[0]->response);
-        $this->assertSame('LLM HTTP stream failed to open.', $failed[0]->error->getMessage());
+        $this->assertMatchesRegularExpression('/^LLM HTTP stream failed to open \(.+\)\.$/', $failed[0]->error->getMessage());
     }
 
     public function testStreamDispatchesHttpStreamingAndRequested(): void
@@ -252,13 +340,13 @@ class HttpClientTest extends TestCase
             });
             $this->fail('Expected HttpTransportException.');
         } catch (HttpTransportException $e) {
-            $this->assertSame('LLM HTTP stream failed to open.', $e->getMessage());
+            $this->assertMatchesRegularExpression('/^LLM HTTP stream failed to open \(.+\)\.$/', $e->getMessage());
         }
 
         $failed = $dispatcher->getEventsByClass(HttpFailed::class);
         $this->assertCount(1, $failed);
         $this->assertNull($failed[0]->response);
-        $this->assertSame('LLM HTTP stream failed to open.', $failed[0]->error->getMessage());
+        $this->assertMatchesRegularExpression('/^LLM HTTP stream failed to open \(.+\)\.$/', $failed[0]->error->getMessage());
     }
 
     public function testStreamAbortWhileWaitingForHeaders(): void
@@ -482,6 +570,300 @@ PHP);
         }
 
         return 'http://' . trim((string) file_get_contents($addrFile)) . '/v1/chat/completions';
+    }
+
+    private function keepAliveUrl(int $replies): string
+    {
+        $dir = sys_get_temp_dir() . '/swit-llm-http-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $addrFile = $dir . '/addr';
+        $script = $dir . '/serve.php';
+        file_put_contents($script, <<<'PHP'
+<?php
+$listen = stream_socket_server('tcp://127.0.0.1:0');
+file_put_contents($argv[1], stream_socket_get_name($listen, false));
+$conn = stream_socket_accept($listen, 5);
+$bodies = ['one', 'two', 'three'];
+for ($i = 0; $i < (int) $argv[2]; $i++) {
+    $buf = '';
+    while ($conn && !str_contains($buf, "\r\n\r\n")) {
+        $piece = fread($conn, 8192);
+        if ($piece === false || $piece === '') {
+            break 2;
+        }
+        $buf .= $piece;
+    }
+    if (preg_match('/Content-Length:\s*(\d+)/i', $buf, $m) === 1) {
+        $need = (int) $m[1];
+        $split = explode("\r\n\r\n", $buf, 2);
+        $have = $split[1] ?? '';
+        while (strlen($have) < $need) {
+            $piece = fread($conn, $need - strlen($have));
+            if ($piece === false || $piece === '') {
+                break 2;
+            }
+            $have .= $piece;
+        }
+    }
+    $body = $bodies[$i] ?? 'ok';
+    fwrite($conn, "HTTP/1.1 200 OK\r\nContent-Length: " . strlen($body) . "\r\nConnection: keep-alive\r\n\r\n" . $body);
+}
+fclose($conn);
+PHP);
+        $pipes = [];
+        $server = proc_open(
+            [PHP_BINARY, $script, $addrFile, (string) $replies],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes,
+        );
+        if ($server === false) {
+            $this->fail('HTTP test server did not start.');
+        }
+        $this->servers[] = $server;
+        $deadline = microtime(true) + 2;
+        while (!is_file($addrFile) && microtime(true) < $deadline) {
+            usleep(10000);
+        }
+
+        return 'http://' . trim((string) file_get_contents($addrFile)) . '/v1/chat/completions';
+    }
+
+    /**
+     * First response is `one` plus bytes past Content-Length. A second accept answers `two`.
+     * The marker file records whether the client wrote another request on the first socket.
+     *
+     * @return array{0: string, 1: string} URL and marker path.
+     */
+    private function overflowUrl(): array
+    {
+        $dir = sys_get_temp_dir() . '/swit-llm-http-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $addrFile = $dir . '/addr';
+        $marker = $dir . '/marker';
+        $script = $dir . '/serve.php';
+        file_put_contents($script, <<<'PHP'
+<?php
+$listen = stream_socket_server('tcp://127.0.0.1:0');
+file_put_contents($argv[1], stream_socket_get_name($listen, false));
+$readRequest = static function ($conn): bool {
+    $buf = '';
+    while ($conn && !str_contains($buf, "\r\n\r\n")) {
+        $piece = fread($conn, 8192);
+        if ($piece === false || $piece === '') {
+            return false;
+        }
+        $buf .= $piece;
+    }
+    if (preg_match('/Content-Length:\s*(\d+)/i', $buf, $m) === 1) {
+        $need = (int) $m[1];
+        $split = explode("\r\n\r\n", $buf, 2);
+        $have = $split[1] ?? '';
+        while (strlen($have) < $need) {
+            $piece = fread($conn, $need - strlen($have));
+            if ($piece === false || $piece === '') {
+                return false;
+            }
+            $have .= $piece;
+        }
+    }
+
+    return true;
+};
+$conn = stream_socket_accept($listen, 5);
+if ($conn === false || !$readRequest($conn)) {
+    exit(1);
+}
+fwrite($conn, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\noneJUNK");
+stream_set_timeout($conn, 2);
+$more = fread($conn, 128);
+file_put_contents($argv[2], is_string($more) && $more !== '' ? 'reused' : 'closed');
+fclose($conn);
+$conn = stream_socket_accept($listen, 5);
+if ($conn === false || !$readRequest($conn)) {
+    exit(1);
+}
+fwrite($conn, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\ntwo");
+fclose($conn);
+PHP);
+        $this->startServer($script, [$addrFile, $marker]);
+
+        return ['http://' . trim((string) file_get_contents($addrFile)) . '/v1/chat/completions', $marker];
+    }
+
+    /** First reply stays open, the next request on that socket is dropped, the retry is `two`. */
+    private function staleReuseUrl(): string
+    {
+        $dir = sys_get_temp_dir() . '/swit-llm-http-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $addrFile = $dir . '/addr';
+        $script = $dir . '/serve.php';
+        file_put_contents($script, <<<'PHP'
+<?php
+$listen = stream_socket_server('tcp://127.0.0.1:0');
+file_put_contents($argv[1], stream_socket_get_name($listen, false));
+$readRequest = static function ($conn): bool {
+    $buf = '';
+    while ($conn && !str_contains($buf, "\r\n\r\n")) {
+        $piece = fread($conn, 8192);
+        if ($piece === false || $piece === '') {
+            return false;
+        }
+        $buf .= $piece;
+    }
+    if (preg_match('/Content-Length:\s*(\d+)/i', $buf, $m) === 1) {
+        $need = (int) $m[1];
+        $split = explode("\r\n\r\n", $buf, 2);
+        $have = $split[1] ?? '';
+        while (strlen($have) < $need) {
+            $piece = fread($conn, $need - strlen($have));
+            if ($piece === false || $piece === '') {
+                return false;
+            }
+            $have .= $piece;
+        }
+    }
+
+    return true;
+};
+$conn = stream_socket_accept($listen, 5);
+if ($conn === false || !$readRequest($conn)) {
+    exit(1);
+}
+fwrite($conn, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\none");
+if (!$readRequest($conn)) {
+    exit(1);
+}
+fclose($conn);
+$conn = stream_socket_accept($listen, 5);
+if ($conn === false || !$readRequest($conn)) {
+    exit(1);
+}
+fwrite($conn, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\ntwo");
+fclose($conn);
+PHP);
+        $this->startServer($script, [$addrFile]);
+
+        return 'http://' . trim((string) file_get_contents($addrFile)) . '/v1/chat/completions';
+    }
+
+    /** Accepts a connection and does not read it. */
+    private function stallUrl(): string
+    {
+        $dir = sys_get_temp_dir() . '/swit-llm-http-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $addrFile = $dir . '/addr';
+        $script = $dir . '/serve.php';
+        file_put_contents($script, <<<'PHP'
+<?php
+$listen = stream_socket_server('tcp://127.0.0.1:0');
+file_put_contents($argv[1], stream_socket_get_name($listen, false));
+$conn = stream_socket_accept($listen, 5);
+if ($conn !== false && function_exists('socket_import_stream')) {
+    $sock = socket_import_stream($conn);
+    if ($sock !== false) {
+        socket_set_option($sock, SOL_SOCKET, SO_RCVBUF, 1024);
+    }
+}
+sleep(5);
+PHP);
+        $this->startServer($script, [$addrFile]);
+
+        return 'http://' . trim((string) file_get_contents($addrFile)) . '/v1/chat/completions';
+    }
+
+    /** @param list<string> $args */
+    private function startServer(string $script, array $args): void
+    {
+        $pipes = [];
+        $server = proc_open(
+            [PHP_BINARY, $script, ...$args],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes,
+        );
+        if ($server === false) {
+            $this->fail('HTTP test server did not start.');
+        }
+        $this->servers[] = $server;
+        $addrFile = $args[0];
+        $deadline = microtime(true) + 2;
+        while (!is_file($addrFile) && microtime(true) < $deadline) {
+            usleep(10000);
+        }
+    }
+
+    /**
+     * A forward proxy: an absolute URI is forwarded to its origin, a CONNECT is
+     * accepted and then closed after the first tunnel bytes.
+     *
+     * @return array{0: string, 1: string} Proxy URL and the log file it writes.
+     */
+    private function proxyUrl(): array
+    {
+        $dir = sys_get_temp_dir() . '/swit-llm-proxy-' . bin2hex(random_bytes(4));
+        mkdir($dir);
+        $addrFile = $dir . '/addr';
+        $logFile = $dir . '/log';
+        $script = $dir . '/proxy.php';
+        file_put_contents($script, <<<'PHP'
+<?php
+$listen = stream_socket_server('tcp://127.0.0.1:0');
+file_put_contents($argv[1], stream_socket_get_name($listen, false));
+$conn = stream_socket_accept($listen, 10);
+$head = '';
+while ($conn && !str_contains($head, "\r\n\r\n")) {
+    $piece = fread($conn, 8192);
+    if ($piece === false || $piece === '') {
+        break;
+    }
+    $head .= $piece;
+}
+$line = (string) strtok($head, "\r\n");
+file_put_contents($argv[2], $line . "\n", FILE_APPEND);
+$uri = explode(' ', $line)[1] ?? '';
+if (!str_starts_with($uri, 'http://')) {
+    fwrite($conn, "HTTP/1.1 200 Connection Established\r\n\r\n");
+    $hello = fread($conn, 8192);
+    file_put_contents($argv[2], 'tunnel-bytes=' . strlen((string) $hello) . "\n", FILE_APPEND);
+    fclose($conn);
+    exit(0);
+}
+$target = parse_url($uri);
+$origin = stream_socket_client('tcp://' . $target['host'] . ':' . $target['port'], $errno, $error, 5);
+$path = ($target['path'] ?? '/') . (isset($target['query']) ? '?' . $target['query'] : '');
+fwrite($origin, 'POST ' . $path . " HTTP/1.1\r\n" . substr($head, strlen($line) + 2));
+while (true) {
+    $read = [$conn, $origin];
+    $write = null;
+    $except = null;
+    if (@stream_select($read, $write, $except, 5) < 1) {
+        break;
+    }
+    foreach ($read as $socket) {
+        $chunk = fread($socket, 8192);
+        if ($chunk === false || $chunk === '') {
+            break 2;
+        }
+        fwrite($socket === $conn ? $origin : $conn, $chunk);
+    }
+}
+fclose($conn);
+PHP);
+        $pipes = [];
+        $server = proc_open(
+            [PHP_BINARY, $script, $addrFile, $logFile],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
+            $pipes,
+        );
+        if ($server === false) {
+            $this->fail('HTTP proxy did not start.');
+        }
+        $this->servers[] = $server;
+        $deadline = microtime(true) + 2;
+        while (!is_file($addrFile) && microtime(true) < $deadline) {
+            usleep(10000);
+        }
+
+        return ['http://' . trim((string) file_get_contents($addrFile)), $logFile];
     }
 
     /**

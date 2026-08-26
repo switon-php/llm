@@ -6,7 +6,7 @@ namespace Switon\Llm;
 
 use Switon\Ai\LlmInterface;
 
-/** DI factory for the default {@see LlmInterface} (first catalog client). */
+/** DI factory for the default {@see LlmInterface}: first catalog {@see LlmProvidersInterface::get()}. */
 class Llm
 {
     public function __invoke(LlmProvidersInterface $providers): LlmInterface

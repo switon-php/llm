@@ -10,8 +10,8 @@ use Switon\Llm\Exception\ConfigurationException;
 use function array_key_first;
 
 /**
- * Default {@see LlmProvidersInterface}: one name → client map.
- * An empty name is the first catalog model.
+ * Default {@see LlmProvidersInterface}: one name → catalog client.
+ * {@see get()} returns a clone. An empty name is the first catalog model.
  *
  * @see \Switon\Llm\LlmProvidersInterface
  */
@@ -34,7 +34,7 @@ class LlmProviders implements LlmProvidersInterface
             $model = array_key_first($this->llms) ?? '';
         }
         if (isset($this->llms[$model])) {
-            return $this->llms[$model];
+            return clone $this->llms[$model];
         }
 
         ConfigurationException::raise(

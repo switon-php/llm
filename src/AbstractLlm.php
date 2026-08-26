@@ -46,6 +46,7 @@ use function trim;
  *
  * Road-signs:
  * - Contract: {@see \Switon\Ai\LlmInterface} (`complete()` / `stream()` / `model()` / `window()`)
+ * - Catalog copy: {@see __clone()} copies `Model` and the HTTP client; process services stay shared
  * - Wire encode: walk `Thread::$turns`, skip the hung tip, encode typed tool calls / media / results
  * - Media: {@see RefReaderInterface::resolve()} decides URL vs local bytes vs unload
  * - Overflow: {@see ContextOverflowCheckerInterface} → {@see \Switon\Ai\Exception\ContextLengthExceededException}
@@ -87,6 +88,16 @@ abstract class AbstractLlm implements LlmInterface
     public function window(): int
     {
         return $this->model->window;
+    }
+
+    /**
+     * Copy: clone `Model` and the HTTP client; keep process services shared.
+     * The client copy inherits its proxy from the one the container built.
+     */
+    public function __clone(): void
+    {
+        $this->model = clone $this->model;
+        $this->httpClient = clone $this->httpClient;
     }
 
     public function baseUrl(): string

@@ -12,7 +12,7 @@ use Switon\Ai\LlmInterface;
  * Road-signs:
  * - Write: {@see add()} stores {@see \Switon\Ai\Model::$id} and each alias as keys to the same client
  * - Fill: {@see LlmDiscoveryInterface} at boot
- * - Read: `get('')` is the first registered client; any other name is an exact key
+ * - Read: `get()` returns a clone. `get('')` is the first model. `all()` is the catalog.
  *
  * @see \Switon\Llm\LlmProviders
  */
@@ -26,6 +26,10 @@ interface LlmProvidersInterface
      */
     public function add(LlmInterface $llm, array $alias = []): void;
 
+    /**
+     * Clone of the catalog client for `$model` (empty = first catalog entry).
+     * Templates stay in {@see all()}.
+     */
     public function get(string $model): LlmInterface;
 
     public function has(string $model): bool;

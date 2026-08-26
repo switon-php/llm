@@ -73,9 +73,11 @@ bash bin/console config:options 'Switon\Llm\LlmDiscoveryInterface'
 ## Keep in Mind {#keep-in-mind}
 
 - No models means the catalog file is missing, or `file` is null and no providers are bound.
-- Name lookup and the TCP/TLS handshake fail after 1.5 seconds. After the first byte, a stream still waits out the idle timeout (default 60 seconds) with no further bytes.
+- Name lookup and the TCP/TLS handshake fail after 10 seconds. After the first byte, a stream still waits out the idle timeout (default 60 seconds) with no further bytes. A write that makes no progress uses that same idle cap. The cloned client reuses one TCP connection while the peer keeps it (`Connection: keep-alive`), and drops it after 30 seconds idle, when a response ends at EOF, or when bytes remain past the frame. A reused socket that closes before the status line is opened once more.
+- A `proxy` on the provider or model is used as written. With no catalog proxy, `HTTPS_PROXY` / `HTTP_PROXY` apply, and `NO_PROXY` or a loopback target skips them. An `https` target tunnels with `CONNECT` and then runs TLS to the origin host.
 - An unknown name is rejected. It does not fall back to the first model.
 - `main` works only when the catalog declares that alias.
+- `LlmProvidersInterface::get()` returns a clone. `Loop::drive` calls it once per delivery. `all()` is the catalog; do not mutate those entries.
 
 ## Next {#next}
 

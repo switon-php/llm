@@ -11,6 +11,7 @@ use Switon\Core\Exception\FileNotFoundException;
 use Switon\Core\MakerInterface;
 use Switon\Core\Naming;
 use Switon\Llm\Exception\ConfigurationException;
+use Switon\Llm\Http\ClientInterface;
 use Switon\Yaml\YamlReaderInterface;
 
 use function array_key_exists;
@@ -128,6 +129,13 @@ class LlmDiscovery implements LlmDiscoveryInterface
             $apiKey = $this->clientField($provider, 'apiKey');
             $config['apiKey'] = is_string($apiKey) ? $apiKey : '';
         }
+        $proxy = $this->clientField($modelEntry, 'proxy') ?? $this->clientField($provider, 'proxy');
+        // Every model owns its client: one shared instance would put two models on one socket.
+        // Built here, at creation, so the catalog proxy never reaches another model.
+        $config['httpClient'] = $this->maker->make(
+            ClientInterface::class,
+            is_string($proxy) && trim($proxy) !== '' ? ['proxy' => $proxy] : [],
+        );
         if ($config['passbackReasoning'] === null && $this->looksLikeDeepSeek($providerName, $config, $wire)) {
             $config['passbackReasoning'] = true;
         }
