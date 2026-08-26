@@ -78,10 +78,6 @@ class StubLlm implements LlmInterface
         return 128_000;
     }
 
-
-
-
-
     protected function adopt(Completion $completion, Completion $filled): Completion
     {
         $completion->output = $filled->output;
