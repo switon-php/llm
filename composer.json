@@ -1,13 +1,13 @@
 {
     "name": "switon/llm",
-    "description": "OpenAI-compatible LLM chat client for Switon Framework",
+    "description": "Streaming chat, tool calls, and model routing for OpenAI-compatible and Anthropic APIs in Switon",
     "type": "library",
     "keywords": [
         "switon",
         "llm",
         "openai",
         "chat",
-        "ai"
+        "anthropic"
     ],
     "homepage": "https://github.com/switon-php/llm",
     "license": "MIT",
