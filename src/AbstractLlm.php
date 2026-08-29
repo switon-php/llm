@@ -715,7 +715,7 @@ abstract class AbstractLlm implements LlmInterface
             'video_url' => true,
         ];
         foreach ($part->extra as $key => $value) {
-            if (!is_string($key) || $key === '' || isset($reserved[$key])) {
+            if ($key === '' || isset($reserved[$key])) {
                 continue;
             }
             $fields[$key] = $value;
@@ -753,6 +753,13 @@ abstract class AbstractLlm implements LlmInterface
     }
 
     abstract protected function wireComplete(CompletionRequesting $requesting): void;
+
+    /**
+     * Provider hook: URL, headers, and JSON body for one completion request.
+     *
+     * @return array{0: string, 1: array<string, string>, 2: string}
+     */
+    abstract protected function buildWireRequest(CompletionRequesting $requesting): array;
 
     /**
      * HTTP SSE drive shared by every provider: read each line, keep the deltas that parse,
