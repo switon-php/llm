@@ -21,9 +21,9 @@ interface ClientInterface
 
     /**
      * @param array<string, string> $headers
-     * @param callable(string): void $onLine
+     * @param callable(string): void $onLine One response line without its line ending, including blank lines.
      * @param int $timeout Idle stall seconds (wall clock unbounded while bytes keep arriving)
-     * @param ?string $finishReason Non-null aborts the write loop (by ref)
+     * @param ?string $finishReason Set a non-empty value by reference to stop reading after the current line.
      * @param null|callable(): bool $shouldAbort
      */
     public function stream(

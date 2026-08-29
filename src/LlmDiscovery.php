@@ -234,9 +234,6 @@ class LlmDiscovery implements LlmDiscoveryInterface
     protected function readFile(): void
     {
         $parsed = $this->yamlReader->load((string)$this->file);
-        if (!is_array($parsed)) {
-            $parsed = [];
-        }
         if (is_array($parsed['providers'] ?? null)) {
             $rawProviders = $parsed['providers'];
         } else {

@@ -125,7 +125,7 @@ class ClaudeImporter implements ImporterInterface
         if (str_starts_with($host, 'api.')) {
             $host = substr($host, strlen('api.'));
         }
-        $label = explode('.', $host)[0] ?? '';
+        $label = explode('.', $host)[0];
         $out = '';
         $length = strlen($label);
         for ($i = 0; $i < $length; $i++) {

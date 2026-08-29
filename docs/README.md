@@ -1,68 +1,140 @@
 # LLM Package {#llm-package}
 
-`switon/llm` is a named catalog of chat models. Pick one by name, alias, or by leaving the name empty for the first model. The agent loop and thread storage stay outside this package.
+`switon/llm` implements `Switon\Ai\LlmInterface`. Each client is bound to one model.
+The caller supplies the conversation and decides what to do with the answer or tool calls.
 
 **Key features:**
 
-- **Named models:** each entry in `~/.switon/llm.yml` is one model you can call.
-- **Aliases:** a short name points at one model. The first declaration wins.
-- **Default model:** an empty name uses the first model in the catalog.
-- **Two protocols:** OpenAI-compatible chat by default. A connection can ask for Anthropic Messages instead.
-- **Commands:** list the catalog, show one model, or send a one-shot reply.
+| Task | Entry point |
+| --- | --- |
+| Use the first configured model | Inject `Switon\Ai\LlmInterface` |
+| Choose a route or alias | Inject `Switon\Llm\LlmProvidersInterface` and call `get()` |
+| Get the whole answer | `complete($thread, $charter)` |
+| Display fragments as they arrive | `stream($thread, $charter, $onDelta, $shouldAbort)` |
 
 ## Installation {#installation}
 
-**Requirements:** PHP 8.3+
+PHP 8.3+ with `ext-mbstring` through `switon/ai` is required.
 
 ```bash
 composer require switon/llm
 ```
 
-On boot the catalog loads from `~/.switon/llm.yml` when that file exists. A missing file leaves the catalog empty. The network call waits until a completion or a stream.
-
 ## Quick Start {#quick-start}
 
-Put one model in the catalog:
+Put the following in `~/.switon/llm.yml`. Replace the example endpoint, API key and model
+with values for your service. The OpenAI adapter appends `/chat/completions` to `baseUrl`.
 
 ```yaml
-openai:
-  apiKey:
-  baseUrl: 'https://api.openai.com/v1'
-  models:
-    default:
-      model: 'gpt-4o-mini'
-      alias: [main, fast]
+providers:
+  relay:
+    baseUrl: 'https://relay.example.com/v1'
+    apiKey: 'replace-with-your-key'
+    models:
+      chat:
+        model: 'example-chat'
+        alias: [main, fast]
+        window: 128k
 ```
 
-Then ask for a reply:
+The route is `relay/chat`. The model key `chat` alone is not a route. `main` and `fast`
+both select this client. The request sends `example-chat` as the model name.
+
+Inspect the catalog locally from a Switon application.
 
 ```bash
-bash bin/console llm:ping main
+bash bin/console llm:list
+bash bin/console llm:show main
 ```
 
-An empty name pings the first model. `llm:list` prints the catalog. `llm:show` prints one model. The API key is not printed.
+`bash bin/console llm:ping main` sends a real request. Omitting the name selects the first model.
+
+## How do I stream one answer? {#stream}
+
+Inject `Switon\Llm\LlmProvidersInterface` as `$providers`. Append one pending step before the
+call. The client fills and returns that same object. Do not append the return value again.
+
+```php
+use Switon\Ai\Charter;
+use Switon\Ai\Completion;
+use Switon\Ai\Message\UserMessage;
+use Switon\Ai\StreamDelta;
+use Switon\Ai\Thread;
+use Switon\Ai\Turn;
+
+$llm = $providers->get('main');
+$step = Completion::of(UserMessage::of('Explain a cache hit in one sentence.'));
+$thread = Thread::of('demo');
+$thread->turns[] = Turn::of('turn-1', [$step], model: $llm->model()->id);
+
+$llm->stream($thread, Charter::of(), static function (StreamDelta $delta): void {
+    echo $delta->content;
+});
+
+$tokens = $step->usage?->total();
+$calls = $step->toolCalls();
+```
+
+For a buffered answer, replace the stream call with `$llm->complete($thread, Charter::of())`.
+The caller owns `TurnStatus` and persistence. Direct model calls leave both to the application.
+
+### How do I stop or continue? {#tools}
+
+- Pass a `shouldAbort` callable returning `true` to cancel during generation. Check `$step->isCancelled()`.
+  The client retains partial text and reasoning, discards tool calls and keeps usage when available.
+  Throwing from `onDelta` signals a failure.
+- Inspect `$step->toolCalls()` after the call. Fragments can contain incomplete argument JSON.
+  A host runs the tools and appends a new `Completion` with a `ToolMessage` containing the results.
+  Use `ToolResult::of($call, $value)` to keep each result paired with its call.
+- Tool-call argument JSON must be an object at the top level. Arrays nested inside that object are valid. A provider fragment without an index is matched by call ID, then kept in its own slot.
+- For observability, `Switon\Llm\Event` provides `CompletionRequesting`, `CompletionDelta`,
+  `CompletionResponded` and `CompletionFailed`. Callbacks receive individual fragments.
+  Read the final token counts from `$step->usage`.
 
 ## Configuration {#configuration}
 
-One connection, one model, is enough. Add another connection when a second host should answer under its own name.
+At boot, a catalog file replaces the provider and alias maps configured through DI.
+A missing file leaves the DI maps intact. Set `file: null` on `Switon\Llm\LlmDiscoveryInterface`
+to use only application configuration.
 
-A model key becomes the route `{connection}/{modelKey}`. In the example that is `openai/default`. `alias` adds shorter names for the same model.
+| Setting | Behavior |
+| --- | --- |
+| Provider `class` | Defaults to `Switon\Llm\OpenAi`. Set `Switon\Llm\Anthropic` for Messages. |
+| `baseUrl`, `apiKey` | Provider connection settings. Include the version path. An empty key omits the authentication header. |
+| Model `model` | Name sent to the endpoint. Set it explicitly, as omission sends an empty name. |
+| `window`, `image`, `video` | Defaults are `128000`, `true` and `false`. A lowercase `k` means 1,000. |
+| `timeout` | Idle seconds for reads and writes. Model overrides provider, then discovery defaults to 60. |
+| `proxy` | Model overrides provider. Without an explicit proxy, loopback and `NO_PROXY` matches bypass environment proxies. |
+| `efforts`, `extra` | Advertised effort levels and extra request fields. Set the per-call effort on `Charter`. |
+| `passbackReasoning` | Controls replay of reasoning in history. The default follows open turns, with a DeepSeek-specific override. |
 
-Omitted `window` is `128k`. Omitted `image` is on. Omitted `video` is off. The `k` suffix is lowercase.
+For Anthropic Messages use a provider entry like this. The adapter appends `/messages`.
+Set the output limit in `extra` for endpoints that require it.
 
-An `apiKey` line is stored, even when the value is empty. Leave the line out to keep the client default.
-
-To skip the file and declare the catalog in the app instead, set `file` to null on `Switon\Llm\LlmDiscoveryInterface`.
+```yaml
+providers:
+  messages:
+    class: Switon\Llm\Anthropic
+    baseUrl: 'https://messages.example.com/v1'
+    apiKey: 'replace-with-your-key'
+    models:
+      chat:
+        model: 'example-messages'
+        extra:
+          max_tokens: 1024
+```
 
 ### Import {#import}
 
-`llm:import` reads Codex, Claude Code, OpenCode, and Pi, then writes `~/.switon/llm.yml`.
+`bash bin/console llm:import --dry` previews the catalog merge from local Codex, Claude Code,
+OpenCode and Pi configuration. Import can copy credentials into `~/.switon/llm.yml`.
+Review the destinations before writing. The table omits the API key.
 
-Codex contributes the active `model` on `model_provider` (`~/.codex/config.toml`). Claude Code contributes `ANTHROPIC_BASE_URL` (`/v1` is added when absent), `ANTHROPIC_MODEL` / the default model variables, and the settings `model` field (`~/.claude/settings.json`, then `settings.local.json`). OpenCode contributes each provider from `providers` or `provider` (`~/.config/opencode/opencode.json`, JSONC allowed); a package containing `anthropic` uses the Anthropic client, `modelID` is the wire id, and `limit.context` is stored as `window`. Pi contributes `~/.pi/agent/models.json` (`openai-completions` and `openai-responses` use the OpenAI client, `anthropic-messages` uses Anthropic) and takes a missing key from `auth.json`. Pi `contextWindow` is stored as `window`.
-
-The same protocol and base URL become one provider, so two agents on one host do not create two entries. A Codex provider that names no model is skipped. MiniMax Claude URLs are rewritten to the Anthropic path this client calls.
-
-An existing catalog is refused unless `--force` is passed. `--force` keeps an existing provider's name and key, and appends model ids that are not already there. `--dry` prints the table and does not write. The key is not printed.
+Run `llm:import` without flags to create a catalog. An existing file requires `--force` to merge.
+Entries sharing a protocol and base URL are combined. Existing nonempty keys are kept and
+missing model ids are appended. Catalog import accepts both `baseUrl`/`base_url` and
+`apiKey`/`api_key`, with camel case taking precedence when both are present. Sources include
+Codex, Claude Code, OpenCode and Pi. Check the resulting endpoint supports the selected protocol.
 
 ### Option Discovery {#option-discovery}
 
@@ -70,16 +142,8 @@ An existing catalog is refused unless `--force` is passed. `--force` keeps an ex
 bash bin/console config:options 'Switon\Llm\LlmDiscoveryInterface'
 ```
 
-## Keep in Mind {#keep-in-mind}
-
-- No models means the catalog file is missing, or `file` is null and no providers are bound.
-- Name lookup and the TCP/TLS handshake fail after 10 seconds. After the first byte, a stream still waits out the idle timeout (default 60 seconds) with no further bytes. A write that makes no progress uses that same idle cap. The cloned client reuses one TCP connection while the peer keeps it (`Connection: keep-alive`), and drops it after 30 seconds idle, when a response ends at EOF, or when bytes remain past the frame. A reused socket that closes before the status line is opened once more.
-- A `proxy` on the provider or model is used as written. With no catalog proxy, `HTTPS_PROXY` / `HTTP_PROXY` apply, and `NO_PROXY` or a loopback target skips them. An `https` target tunnels with `CONNECT` and then runs TLS to the origin host.
-- An unknown name is rejected. It does not fall back to the first model.
-- `main` works only when the catalog declares that alias.
-- `LlmProvidersInterface::get()` returns a clone. `Loop::drive` calls it once per delivery. `all()` is the catalog; do not mutate those entries.
-
 ## Next {#next}
 
-- **To debug lookup and setup:** [FAQ](faq.md#llm-faq)
-- **To understand the trade-offs:** [Design Rationale](design.md#design-rationale)
+- [Design rationale](design.md#design-rationale) explains completion ownership and stream termination.
+- [FAQ](faq.md#llm-faq) covers aliases, usage accounting and failed requests.
+- AI discovery starts at `LlmProvidersInterface` with `llm-provider`, `model-catalog`, `model-routing` and `model-alias`.

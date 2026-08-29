@@ -200,7 +200,7 @@ class LlmCommand
     }
 
     /**
-     * Import Codex and Claude Code into the catalog.
+     * Import model settings from Codex, Claude Code, OpenCode and Pi into the catalog.
      *
      * The same protocol and base URL become one provider. An existing catalog is left
      * untouched unless <code>--force</code> is set; then an existing provider keeps its
@@ -233,7 +233,7 @@ class LlmCommand
         if ($exists) {
             try {
                 $loaded = $this->yamlReader->load($this->file);
-                $document = is_array($loaded) ? $loaded : [];
+                $document = $loaded;
             } catch (Throwable $e) {
                 return $this->console->error($e->getMessage());
             }

@@ -5,3 +5,10 @@ parameters:
     paths:
         - src
     tmpDir: tests/.phpstan.cache
+    ignoreErrors:
+        # `needles` comes from user config; non-string entries are filtered at runtime.
+        # count: 1 — a second constant branch in this file is a real defect, not this one.
+        -
+            identifier: function.alreadyNarrowedType
+            path: src/ContextOverflowChecker.php
+            count: 1

@@ -267,7 +267,7 @@ class Anthropic extends AbstractLlm
 
     /**
      * Some OpenAI-compat / proxy layers emit empty `stop_reason` mid-stream.
-     * Empty string must not abort the curl write loop ({@see \Switon\Llm\Http\Client::shouldStopStream}).
+     * Empty strings must not stop the socket reader ({@see \Switon\Llm\Http\Client::shouldStopStream}).
      */
     protected function parseStopReason(mixed $value): ?string
     {
@@ -433,9 +433,6 @@ class Anthropic extends AbstractLlm
         $inside = [];
         $siblings = [];
         foreach ($content as $block) {
-            if (!is_array($block)) {
-                continue;
-            }
             if (($block['type'] ?? '') === 'video') {
                 $siblings[] = $block;
                 continue;

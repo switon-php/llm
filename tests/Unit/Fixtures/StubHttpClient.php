@@ -7,6 +7,7 @@ namespace Switon\Llm\Tests\Unit\Fixtures;
 use Switon\Llm\Exception\HttpStatusException;
 use Switon\Llm\Http\ClientInterface;
 use Switon\Llm\Http\Response;
+use Error;
 
 /** @internal Test double for {@see ClientInterface}. */
 class StubHttpClient implements ClientInterface
@@ -46,7 +47,7 @@ class StubHttpClient implements ClientInterface
     {
         return match ($name) {
             'posts', 'streams' => $this->calls()->$name,
-            default => throw new \Error('Undefined property $' . $name),
+            default => throw new Error('Undefined property $' . $name),
         };
     }
 

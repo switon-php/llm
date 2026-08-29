@@ -1,31 +1,62 @@
 # Design Rationale {#design-rationale}
 
-`switon/llm` keeps model lookup in one catalog and the chat call on the model you named.
+## Why does the caller append the step? {#core-problem}
+
+An agent may have already saved a question before the first byte arrives. Creating another
+step inside the adapter would give the same question two identities. The caller appends
+a `Completion` with input and no output. The adapter walks earlier history, sends the pending
+input once and fills that object. A listener can follow the same completion through the request.
+
+The client adapts this history to the protocol. Provider tool-call fragments are merged by explicit
+index when present, then by call ID. A fragment without either cannot be placed. Top-level tool
+arguments must decode to a JSON object. For instance, OpenAI receives a separate
+tool message per result. Anthropic receives tool result blocks. The conversation can keep
+the same `ToolMessage` in both cases.
+
+## Why clone a catalog entry? {#turn-scoped-client}
+
+The catalog holds templates. `get()` clones the model and its HTTP client. A clone starts with
+no socket. Repeated requests through that client can reuse one connection. A different caller
+can resolve the same alias without sharing a partially read stream.
+
+Agency resolves a client once per delivery. A tool round trip within that delivery can reuse
+the client. Resuming a suspended turn starts another delivery and resolves the model again.
+
+The transport reuses a socket only at a clean HTTP message boundary. Cancellation, an early
+stop or unread bytes cause it to drop the socket. It also checks for a peer close and a
+30-second idle limit before reuse. If a reused connection closes before any response header
+bytes arrive, the transport retries once. A missing response cannot establish whether the
+server processed the first submission.
+
+## What does a provider send? {#wire-request}
+
+An `AbstractLlm` adapter implements `buildWireRequest($requesting)` and returns
+`[$url, $headers, $body]` with the body already encoded. The shared streaming loop
+uses this tuple directly. Both built-in adapters reuse the same builder in `wireComplete()`
+and read `$requesting->stream` to select the provider's streaming options.
+
+## When is a streamed answer finished? {#core-choice}
+
+A finish reason closes the answer. Usage can arrive in a separate frame. For an OpenAI-compatible
+stream that finishes without usage, the client allows 300 ms for that frame. Usage, `[DONE]`
+or normal end of response can end the wait sooner. Heartbeats cannot extend the deadline.
+The socket checks it on a roughly 10 ms polling interval.
+
+Content and tool fragments after the finish reason cannot extend the answer. A usage-only frame
+can still be collected during the bounded tail. Content parts are encoded for the provider, while
+local attributes remain outside the wire request. Expiring the
+usage wait preserves the finish reason. Cancellation during generation has a different meaning.
+It keeps partial text and discards tool calls so incomplete arguments cannot be executed.
+
+## How are token counters combined? {#usage}
+
+A forwarded child answer is not a new model call and is skipped when choosing the previous
+assistant step for cache-rate calculations. A start frame may report input tokens and an initial output count. A later frame may report
+cumulative output. Taking the largest reported value per counter preserves the input and avoids
+adding the initial output twice. The aggregate owns its counters so a previously observed
+`StreamDelta` keeps its original values.
 
 ## See also {#see-also}
 
-- [LLM Package](README.md) — usage and configuration
-- [FAQ](faq.md#llm-faq) — setup and lookup
-
----
-
-## Core Problem {#core-problem}
-
-Chat setup drifts once an app talks to more than one host: hard-coded URLs, short names that silently pick the wrong model, and window or media flags guessed from the model string.
-
-## Primary Goal {#primary-goal}
-
-Name a model, call it, and leave the agent loop and thread storage outside this package.
-
-- **Benefit:** one catalog, one lookup rule.
-- **Cost:** window, image, video, and effort levels are written on the model. They are not inferred.
-
-## Core Choice {#core-choice}
-
-The catalog is filled at boot. The host is contacted only when a reply is requested.
-
-An empty name is the first model. Any other unknown name is rejected. The first declaration of an alias wins.
-
-## Turn-Scoped Client {#turn-scoped-client}
-
-Catalog entries are templates. `LlmProvidersInterface::get()` clones one. `Loop::drive` calls `get()` once and keeps that copy for every step. Config on the copy is frozen for the drive. `AbstractLlm::__clone()` copies `Model` and the HTTP client; process services (clock, events, ref reader) stay shared. `LlmDiscovery` builds one client per catalog model, so two models never share a socket or a provider-level `proxy`. The HTTP client holds one keep-alive socket, opened on the first call, and frames each response itself so the socket ends on a message boundary. A socket is kept only after a `Content-Length` or chunked body reached its end with no bytes left over. An abort, a close-delimited body, bytes past that frame, a `Connection: close` response, or 30 seconds idle drops it. A reused socket that closes before the status line is opened once more. Writes idle out on the same cap as reads. `__clone()` drops that slot without closing the parent. The copy is dropped when the drive returns, including suspend and cancel. A later resume `get()`s again. `all()` is the catalog, not a clone.
+- [Guide](README.md#llm-package)
+- [FAQ](faq.md#llm-faq)

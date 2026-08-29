@@ -5,22 +5,33 @@ declare(strict_types=1);
 namespace Switon\Llm;
 
 use Switon\Ai\LlmInterface;
+use Switon\Core\Attribute\AiEntry;
 
 /**
  * In-memory catalog of {@see LlmInterface} clients.
  *
- * Road-signs:
- * - Write: {@see add()} stores {@see \Switon\Ai\Model::$id} and each alias as keys to the same client
- * - Fill: {@see LlmDiscoveryInterface} at boot
- * - Read: `get()` returns a clone. `get('')` is the first model. `all()` is the catalog.
+ * Each model ID and its aliases share one catalog client. `get()` returns a clone.
+ * An empty name selects the first model.
  *
+ * Road-signs:
+ * - model discovery at boot: LlmDiscoveryInterface
+ * - route metadata and context window: Model
+ * - protocol adapters: OpenAi, Anthropic
+ * - catalog inspection and import: LlmCommand, CatalogMerge
+ *
+ * @see \Switon\Ai\Model
+ * @see \Switon\Llm\Command\LlmCommand
+ * @see \Switon\Llm\Import\CatalogMerge
  * @see \Switon\Llm\LlmProviders
+ * @see \Switon\Llm\LlmDiscoveryInterface
  */
+#[AiEntry('llm-provider', 'model-catalog', 'model-routing', 'model-alias')]
 interface LlmProvidersInterface
 {
     /**
      * Register `$llm` under {@see \Switon\Ai\Model::$id}. Later `add()` of the same id replaces the client.
-     * Each alias is stored as given.
+     * Only the supplied names are updated. Previously registered aliases keep their
+     * original client unless explicitly registered again.
      *
      * @param list<string> $alias
      */
@@ -28,14 +39,17 @@ interface LlmProvidersInterface
 
     /**
      * Clone of the catalog client for `$model` (empty = first catalog entry).
-     * Templates stay in {@see all()}.
+     * Use this for requests. {@see self::all()} exposes the shared catalog objects.
+     *
+     * @throws \Switon\Llm\Exception\ConfigurationException Unknown name or empty catalog.
      */
     public function get(string $model): LlmInterface;
 
+    /** An empty name asks whether a default client exists. Other names match a route or alias exactly. */
     public function has(string $model): bool;
 
     /**
-     * Registered names. An alias key is the same client as its route.
+     * Catalog templates keyed by route and alias. Multiple keys can refer to one object.
      *
      * @return array<string, LlmInterface>
      */
