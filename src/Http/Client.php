@@ -379,7 +379,7 @@ class Client implements ClientInterface
         }
     }
 
-    /** A reused socket closed before any status line. Safe to send the request again. */
+    /** Retry a stale pooled socket once, only before any response bytes arrive. */
     protected function staleReuse(HttpTransportException $e): bool
     {
         $error = $e->getContext()['error'] ?? '';
@@ -400,18 +400,18 @@ class Client implements ClientInterface
         }
 
         $secure = $scheme === 'https';
-        $path = is_array($parts) ? (string) ($parts['path'] ?? '/') : '/';
+        $path = $parts['path'] ?? '/';
         if ($path === '') {
             $path = '/';
         }
-        if (is_array($parts) && isset($parts['query'])) {
+        if (isset($parts['query'])) {
             $path .= '?' . $parts['query'];
         }
 
         return [
             'scheme' => $scheme,
             'host' => $host,
-            'port' => is_array($parts) && isset($parts['port']) ? (int) $parts['port'] : ($secure ? 443 : 80),
+            'port' => $parts['port'] ?? ($secure ? 443 : 80),
             'path' => $path,
             'secure' => $secure,
         ];
@@ -721,7 +721,7 @@ class Client implements ClientInterface
                 return false;
             }
             if (feof($socket)) {
-                HttpTransportException::raise('LLM HTTP stream failed to open ({error}).', ['error' => 'write closed']);
+                HttpTransportException::raise('LLM HTTP stream failed to open (write closed).', ['error' => 'write closed']);
             }
             if ($this->clock->microtime() - $lastByteAt > $idleSeconds) {
                 HttpTransportException::raise('LLM HTTP stream idle timeout.');
@@ -774,7 +774,10 @@ class Client implements ClientInterface
                 continue;
             }
 
-            HttpTransportException::raise('LLM HTTP stream failed to open ({error}).', ['error' => 'closed before headers']);
+            // A placeholder consumes its context key. Keep the retry reason available to staleReuse().
+            HttpTransportException::raise('LLM HTTP stream failed to open (closed before headers).', [
+                'error' => $buffer === '' ? 'closed before headers' : 'partial headers',
+            ]);
         }
     }
 
@@ -916,7 +919,7 @@ class Client implements ClientInterface
      */
     protected function timedOut($socket): bool
     {
-        return (stream_get_meta_data($socket)['timed_out'] ?? false) === true;
+        return stream_get_meta_data($socket)['timed_out'];
     }
 
     /**
