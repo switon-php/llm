@@ -1048,6 +1048,49 @@ class OpenAiTest extends TestCase
         $this->assertSame(['include_usage' => true], $payload['stream_options']);
     }
 
+    public function testUsageAfterFinishDoesNotReopenTheAnswer(): void
+    {
+        $http = new StubHttpClient();
+        $http->streamLines = [
+            'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}',
+            'data: {"choices":[{"delta":{"content":"ignored"}}]}',
+            'data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20}}',
+            'data: [DONE]',
+        ];
+        $step = Completion::of(UserMessage::of('Hi'));
+        $reply = $this->makeOpenAi($http)->stream($this->hang(new Thread('test'), $step), Charter::of());
+
+        self::assertSame('OK', $reply->output?->text());
+        self::assertSame('stop', $reply->finishReason);
+        self::assertSame(120, $reply->usage?->total());
+    }
+
+    public function testDoneAndHeartbeatDeadlineBothEndUsageCollection(): void
+    {
+        foreach (['data: [DONE]', ': heartbeat'] as $end) {
+            $clock = new MockClock(100);
+            $http = new StubHttpClient();
+            $http->streamLines = [
+                'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}',
+                $end,
+                'data: {"choices":[],"usage":{"prompt_tokens":100}}',
+            ];
+            $step = Completion::of(UserMessage::of('Hi'));
+            $this->makeOpenAi($http, ['clock' => $clock])->stream(
+                $this->hang(new Thread('test'), $step),
+                Charter::of(),
+                static function () use ($clock, $end): void {
+                    if ($end === ': heartbeat') {
+                        $clock->advance(0.301);
+                    }
+                },
+            );
+            self::assertNull($step->usage);
+            self::assertSame('stop', $step->finishReason);
+            self::assertSame('OK', $step->output?->text());
+        }
+    }
+
     public function testStreamParsesUsageDetailsFromFinalChunk(): void
     {
         $httpClient = new StubHttpClient();

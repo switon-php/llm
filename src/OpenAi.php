@@ -161,7 +161,9 @@ class OpenAi extends AbstractLlm
 
         $choice = $decoded['choices'][0] ?? null;
         if (!is_array($choice)) {
-            return null;
+            $usage = $this->parseUsage($decoded['usage'] ?? null);
+
+            return $usage === null ? null : new StreamDelta(usage: $usage);
         }
 
         $wireDelta = is_array($choice['delta'] ?? null) ? $choice['delta'] : null;

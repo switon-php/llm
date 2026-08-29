@@ -161,6 +161,14 @@ abstract class AbstractLlm implements LlmInterface
         }
     }
 
+    /**
+     * Stream into the last pending completion. Read final usage from the returned object.
+     * OpenAI-compatible streams allow 300 ms for a trailing usage frame after the answer.
+     * Expiry stops the socket read without marking the completion as cancelled.
+     *
+     * @param null|callable(StreamDelta): void $onDelta
+     * @param null|callable(): bool $shouldAbort
+     */
     public function stream(Thread $thread, Charter $charter, ?callable $onDelta = null, ?callable $shouldAbort = null): Completion
     {
         $completion = $thread->lastCompletion();
@@ -750,26 +758,59 @@ abstract class AbstractLlm implements LlmInterface
         $deltas = [];
         $completion = $requesting->completion;
 
+        // A model can finish before its SSE stream. Only the transport stop flag ends the read.
+        $stop = null;
+        $usageDeadline = INF;
+        $marker = $this->streamEndMarker();
         $this->httpClient->stream(
             $url,
             $headers,
             $payload,
             $this->timeout,
-            function (string $line) use (&$deltas, $onDelta, $completion): void {
+            function (string $line) use (&$deltas, $onDelta, $completion, $marker, &$stop, &$usageDeadline): void {
+                if ($marker !== '' && str_starts_with($line, 'data:') && trim(substr($line, 5)) === $marker) {
+                    $stop = $marker;
+                    return;
+                }
+
+                if ($this->clock->microtime() >= $usageDeadline) {
+                    $stop = $completion->finishReason;
+                    return;
+                }
                 $streamDelta = $this->readStreamLine($line);
                 if ($streamDelta === null) {
                     return;
                 }
 
+                if ($completion->finishReason !== null) {
+                    // Never reopen a finished answer or append more tool arguments.
+                    if ($streamDelta->usage !== null) {
+                        $deltas[] = new StreamDelta(usage: $streamDelta->usage);
+                        $stop = $completion->finishReason;
+                    }
+                    return;
+                }
+
                 if ($streamDelta->finishReason !== null) {
                     $completion->finishReason = $streamDelta->finishReason;
+                    if ($marker === '[DONE]' && $streamDelta->usage === null) {
+                        $usageDeadline = $this->clock->microtime() + 0.300;
+                    } else {
+                        $stop = $streamDelta->finishReason;
+                    }
                 }
 
                 $deltas[] = $streamDelta;
                 $onDelta($streamDelta);
             },
-            $completion->finishReason,
-            $shouldAbort,
+            $stop,
+            $marker === '' ? $shouldAbort : function () use (&$usageDeadline, $shouldAbort, $completion): bool {
+                if ($completion->finishReason !== null) {
+                    return $this->clock->microtime() >= $usageDeadline;
+                }
+
+                return $shouldAbort !== null && $shouldAbort();
+            },
         );
 
         $this->aggregateDeltas($deltas, $completion);
@@ -788,8 +829,7 @@ abstract class AbstractLlm implements LlmInterface
         }
 
         $data = trim(substr($line, 5));
-        $endMarker = $this->streamEndMarker();
-        if ($data === '' || ($endMarker !== '' && $data === $endMarker)) {
+        if ($data === '') {
             return null;
         }
 

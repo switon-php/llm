@@ -450,6 +450,29 @@ class HttpClientTest extends TestCase
         $this->assertSame('', $requested[0]->response->body);
     }
 
+    public function testFinishedAnswerSurvivesASilentUsageTail(): void
+    {
+        $url = $this->httpUrl(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            . "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\n",
+            hang: 2,
+        );
+        $llm = $this->make(\Switon\Llm\OpenAi::class, [
+            'baseUrl' => dirname(dirname($url)),
+            'model' => 'local',
+            'timeout' => 1,
+        ]);
+        $step = \Switon\Ai\Completion::of(\Switon\Ai\Message\UserMessage::of('Hi'));
+        $thread = $this->hang(new \Switon\Ai\Thread('demo'), $step);
+        $start = microtime(true);
+        $llm->stream($thread, \Switon\Ai\Charter::of());
+
+        self::assertLessThan(1.0, microtime(true) - $start);
+        self::assertSame('OK', $step->output?->text());
+        self::assertSame('stop', $step->finishReason);
+        self::assertNull($step->usage);
+    }
+
     public function testStreamFinishReasonStopsEarly(): void
     {
         $url = $this->httpUrl(
@@ -535,7 +558,8 @@ class HttpClientTest extends TestCase
         file_put_contents($script, <<<'PHP'
 <?php
 $listen = stream_socket_server('tcp://127.0.0.1:0');
-file_put_contents($argv[1], stream_socket_get_name($listen, false));
+file_put_contents($argv[1] . '.tmp', stream_socket_get_name($listen, false));
+rename($argv[1] . '.tmp', $argv[1]);
 $conn = stream_socket_accept($listen, 5);
 $buf = '';
 while ($conn && !str_contains($buf, "\r\n\r\n")) {
@@ -581,7 +605,8 @@ PHP);
         file_put_contents($script, <<<'PHP'
 <?php
 $listen = stream_socket_server('tcp://127.0.0.1:0');
-file_put_contents($argv[1], stream_socket_get_name($listen, false));
+file_put_contents($argv[1] . '.tmp', stream_socket_get_name($listen, false));
+rename($argv[1] . '.tmp', $argv[1]);
 $conn = stream_socket_accept($listen, 5);
 $bodies = ['one', 'two', 'three'];
 for ($i = 0; $i < (int) $argv[2]; $i++) {
@@ -644,7 +669,8 @@ PHP);
         file_put_contents($script, <<<'PHP'
 <?php
 $listen = stream_socket_server('tcp://127.0.0.1:0');
-file_put_contents($argv[1], stream_socket_get_name($listen, false));
+file_put_contents($argv[1] . '.tmp', stream_socket_get_name($listen, false));
+rename($argv[1] . '.tmp', $argv[1]);
 $readRequest = static function ($conn): bool {
     $buf = '';
     while ($conn && !str_contains($buf, "\r\n\r\n")) {
@@ -700,7 +726,8 @@ PHP);
         file_put_contents($script, <<<'PHP'
 <?php
 $listen = stream_socket_server('tcp://127.0.0.1:0');
-file_put_contents($argv[1], stream_socket_get_name($listen, false));
+file_put_contents($argv[1] . '.tmp', stream_socket_get_name($listen, false));
+rename($argv[1] . '.tmp', $argv[1]);
 $readRequest = static function ($conn): bool {
     $buf = '';
     while ($conn && !str_contains($buf, "\r\n\r\n")) {
@@ -756,7 +783,8 @@ PHP);
         file_put_contents($script, <<<'PHP'
 <?php
 $listen = stream_socket_server('tcp://127.0.0.1:0');
-file_put_contents($argv[1], stream_socket_get_name($listen, false));
+file_put_contents($argv[1] . '.tmp', stream_socket_get_name($listen, false));
+rename($argv[1] . '.tmp', $argv[1]);
 $conn = stream_socket_accept($listen, 5);
 if ($conn !== false && function_exists('socket_import_stream')) {
     $sock = socket_import_stream($conn);
@@ -807,7 +835,8 @@ PHP);
         file_put_contents($script, <<<'PHP'
 <?php
 $listen = stream_socket_server('tcp://127.0.0.1:0');
-file_put_contents($argv[1], stream_socket_get_name($listen, false));
+file_put_contents($argv[1] . '.tmp', stream_socket_get_name($listen, false));
+rename($argv[1] . '.tmp', $argv[1]);
 $conn = stream_socket_accept($listen, 10);
 $head = '';
 while ($conn && !str_contains($head, "\r\n\r\n")) {
@@ -880,7 +909,8 @@ PHP);
         file_put_contents($script, <<<'PHP'
 <?php
 $listen = stream_socket_server('tcp://127.0.0.1:0');
-file_put_contents($argv[1], stream_socket_get_name($listen, false));
+file_put_contents($argv[1] . '.tmp', stream_socket_get_name($listen, false));
+rename($argv[1] . '.tmp', $argv[1]);
 $conn = stream_socket_accept($listen, 5);
 $buf = '';
 while ($conn && !str_contains($buf, "\r\n\r\n")) {
