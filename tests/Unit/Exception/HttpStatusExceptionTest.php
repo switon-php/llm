@@ -6,9 +6,24 @@ namespace Switon\Llm\Tests\Unit\Exception;
 
 use PHPUnit\Framework\TestCase;
 use Switon\Llm\Exception\HttpStatusException;
+use Error;
 
 class HttpStatusExceptionTest extends TestCase
 {
+    public function testPreviousErrorSurvivesStatusAndBodyInterpolation(): void
+    {
+        $cause = new Error('Invalid response');
+        $error = HttpStatusException::of(
+            'HTTP {status_code} {body}',
+            ['status_code' => 502, 'body' => 'Bad Gateway'],
+            previous: $cause
+        );
+
+        $this->assertSame($cause, $error->getPrevious());
+        $this->assertSame(502, $error->getStatusCode());
+        $this->assertSame('Bad Gateway', $error->getResponseBody());
+    }
+
     public function testInterruptMessageMapsAuthFailure(): void
     {
         $error = HttpStatusException::of('ignored', ['status_code' => 401, 'body' => '']);

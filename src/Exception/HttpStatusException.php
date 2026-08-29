@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Switon\Llm\Exception;
 
-use Exception as PhpException;
 use Throwable;
 
 use function is_int;
@@ -19,7 +18,7 @@ use function trim;
  */
 class HttpStatusException extends HttpException
 {
-    public static function of(string|Throwable $message = '', array $context = [], int $code = 0, ?PhpException $previous = null): static
+    public static function of(string|Throwable $message = '', array $context = [], int $code = 0, ?Throwable $previous = null): static
     {
         $statusCode = $context['status_code'] ?? null;
         $body = $context['body'] ?? null;
