@@ -33,9 +33,9 @@ class CatalogMerge
     /**
      * Same protocol and base URL become one endpoint. The entry that names a model keeps the provider name.
      *
-     * @param list<array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string}> $endpoints
+     * @param list<array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string, windows?: array<string, int>}> $endpoints
      *
-     * @return list<array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string}>
+     * @return list<array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string, windows?: array<string, int>}>
      */
     public static function collapse(array $endpoints): array
     {
@@ -62,7 +62,7 @@ class CatalogMerge
             }
             $windows = $grouped[$id]['windows'] ?? [];
             foreach ($endpoint['windows'] ?? [] as $model => $window) {
-                if (is_string($model) && is_int($window) && $window > 0 && !isset($windows[$model])) {
+                if ($window > 0 && !isset($windows[$model])) {
                     $windows[$model] = $window;
                 }
             }
@@ -95,7 +95,7 @@ class CatalogMerge
 
     /**
      * @param array<int|string, mixed> $document
-     * @param list<array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string}> $endpoints
+     * @param list<array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string, windows?: array<string, int>}> $endpoints
      *
      * @return array{document: array<int|string, mixed>, rows: list<array{name: string, baseUrl: string, models: string}>}
      */
@@ -112,13 +112,16 @@ class CatalogMerge
                 $name = $this->allocate($providers, $endpoint['name']);
                 $providers[$name] = $this->fresh($endpoint);
             } elseif ($this->keyOf($providers[$name]) === '' && $endpoint['apiKey'] !== '') {
-                $providers[$name]['apiKey'] = $endpoint['apiKey'];
+                $key = array_key_exists('api_key', $providers[$name]) && !array_key_exists('apiKey', $providers[$name])
+                    ? 'api_key'
+                    : 'apiKey';
+                $providers[$name][$key] = $endpoint['apiKey'];
             }
 
             $this->addModels($providers[$name], $endpoint['models'], $endpoint['windows'] ?? []);
             $rows[] = [
                 'name' => $name,
-                'baseUrl' => is_string($providers[$name]['baseUrl'] ?? null) ? $providers[$name]['baseUrl'] : $endpoint['baseUrl'],
+                'baseUrl' => $this->baseUrlOf($providers[$name]),
                 'models' => implode(', ', $this->wires($providers[$name])),
             ];
         }
@@ -142,7 +145,7 @@ class CatalogMerge
     /**
      * @param array<int|string, mixed> $document
      *
-     * @return array{0: bool, 1: array<string, array<string, mixed>>, 2: array<string, mixed>, 3: array<string, mixed>}
+     * @return array{0: bool, 1: array<string, array<string, mixed>>, 2: array<int|string, mixed>, 3: array<int|string, mixed>}
      */
     protected function split(array $document): array
     {
@@ -185,14 +188,13 @@ class CatalogMerge
 
     /**
      * @param array<string, array<string, mixed>> $providers
-     * @param array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string} $endpoint
+     * @param array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string, windows?: array<string, int>} $endpoint
      */
     protected function find(array $providers, array $endpoint): ?string
     {
         foreach ($providers as $name => $provider) {
             $class = is_string($provider['class'] ?? null) && $provider['class'] !== '' ? $provider['class'] : OpenAi::class;
-            $base = is_string($provider['baseUrl'] ?? null) ? self::canonical($class, $provider['baseUrl']) : '';
-            if ($class === $endpoint['class'] && $base === $endpoint['baseUrl']) {
+            if ($class === $endpoint['class'] && self::canonical($class, $this->baseUrlOf($provider)) === $endpoint['baseUrl']) {
                 return $name;
             }
         }
@@ -221,7 +223,7 @@ class CatalogMerge
     }
 
     /**
-     * @param array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string} $endpoint
+     * @param array{name: string, class: string, baseUrl: string, apiKey: string, models: list<string>, description: string, windows?: array<string, int>} $endpoint
      *
      * @return array<string, mixed>
      */
@@ -324,9 +326,17 @@ class CatalogMerge
     }
 
     /** @param array<string, mixed> $entry */
+    protected function baseUrlOf(array $entry): string
+    {
+        $url = array_key_exists('baseUrl', $entry) ? $entry['baseUrl'] : ($entry['base_url'] ?? null);
+
+        return is_string($url) ? $url : '';
+    }
+
+    /** @param array<string, mixed> $entry */
     protected function keyOf(array $entry): string
     {
-        $key = $entry['apiKey'] ?? null;
+        $key = array_key_exists('apiKey', $entry) ? $entry['apiKey'] : ($entry['api_key'] ?? null);
 
         return is_string($key) ? $key : '';
     }
