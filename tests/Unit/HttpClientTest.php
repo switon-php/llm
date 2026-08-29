@@ -296,6 +296,7 @@ class HttpClientTest extends TestCase
 
     public function testStreamKeepsBytesThatArriveOnATimedOutRead(): void
     {
+        $this->requireSwooleHooks();
         $url = $this->dripUrl(["data: one\n", "data: two\n", "data: three\n"]);
         $httpClient = $this->make(Client::class);
         $lines = [];
@@ -351,6 +352,7 @@ class HttpClientTest extends TestCase
 
     public function testStreamAbortWhileWaitingForHeaders(): void
     {
+        $this->requireSwooleHooks();
         $url = $this->httpUrl(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: late\n",
             delay: 2,
@@ -393,6 +395,7 @@ class HttpClientTest extends TestCase
 
     public function testStreamAbortWhileBodyIsQuiet(): void
     {
+        $this->requireSwooleHooks();
         $url = $this->httpUrl(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
             hang: 2,
@@ -544,6 +547,16 @@ class HttpClientTest extends TestCase
             $this->assertSame(404, $e->getStatusCode());
             $this->assertStringContainsString("model 'qwen2.5-coder:7b' not found", $e->getResponseBody());
             $this->assertStringContainsString("model 'qwen2.5-coder:7b' not found", $e->interruptMessage());
+        }
+    }
+
+    /**
+     * Timed reads and abort use Swoole's hooked stream functions.
+     */
+    private function requireSwooleHooks(): void
+    {
+        if (!extension_loaded('swoole')) {
+            $this->markTestSkipped('ext-swoole is required to hook stream reads.');
         }
     }
 
