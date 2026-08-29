@@ -7,6 +7,7 @@ namespace Switon\Llm\Http;
 /**
  * HTTP transport for LLM providers.
  *
+ * @see \Switon\HttpClient\HttpClientInterface General HTTP requests from application services
  * @see \Switon\Llm\Event\HttpRequesting
  * @see \Switon\Llm\Event\HttpRequested
  * @see \Switon\Llm\Event\HttpStreaming

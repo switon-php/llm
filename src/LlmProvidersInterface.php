@@ -8,7 +8,7 @@ use Switon\Ai\LlmInterface;
 use Switon\Core\Attribute\AiEntry;
 
 /**
- * In-memory catalog of {@see LlmInterface} clients.
+ * Select a model client for streaming chat via {@see LlmInterface::stream()}.
  *
  * Each model ID and its aliases share one catalog client. `get()` returns a clone.
  * An empty name selects the first model.
