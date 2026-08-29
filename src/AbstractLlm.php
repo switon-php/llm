@@ -35,6 +35,8 @@ use Switon\Llm\Exception\InvalidToolCallException;
 use Switon\Llm\Http\ClientInterface;
 use Throwable;
 
+use function array_is_list;
+use function array_key_exists;
 use function array_unshift;
 use function is_array;
 use function is_string;
@@ -507,9 +509,9 @@ abstract class AbstractLlm implements LlmInterface
             return [];
         }
 
-        /** @var array<int, ToolCallDelta> $slots */
+        /** @var array<int|string, ToolCallDelta> $slots */
         $slots = [];
-        /** @var list<int> $order */
+        /** @var list<int|string> $order */
         $order = [];
 
         foreach ($deltas as $delta) {
@@ -536,7 +538,10 @@ abstract class AbstractLlm implements LlmInterface
                 }
             }
 
-            $fallbackIndex = count($order);
+            $fallbackIndex = '#0';
+            while (array_key_exists($fallbackIndex, $slots)) {
+                $fallbackIndex = '#' . (count($order) + 1);
+            }
             $order[] = $fallbackIndex;
             $slots[$fallbackIndex] = $delta;
         }
@@ -644,7 +649,7 @@ abstract class AbstractLlm implements LlmInterface
 
         foreach (['', '}', '}}', ']}', '}}}'] as $suffix) {
             $payload = json_decode($json . $suffix, true);
-            if (is_array($payload)) {
+            if (is_array($payload) && (!array_is_list($payload) || $json . $suffix === '{}')) {
                 return $payload;
             }
         }

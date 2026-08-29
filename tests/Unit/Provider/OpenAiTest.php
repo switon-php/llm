@@ -1720,6 +1720,45 @@ class OpenAiTest extends TestCase
         $this->assertSame('tool_calls', $completion->finishReason);
     }
 
+    public function testStreamKeepsIndexedAndIdOnlyToolCallsSeparate(): void
+    {
+        $httpClient = new StubHttpClient();
+        $httpClient->streamLines = [
+            'data: ' . Json::stringify(['choices' => [['delta' => ['tool_calls' => [
+                ['index' => 1, 'id' => 'call_a', 'function' => ['name' => 'first', 'arguments' => '{}']],
+            ]], 'finish_reason' => null]]]),
+            'data: ' . Json::stringify(['choices' => [['delta' => ['tool_calls' => [
+                ['id' => 'call_b', 'function' => ['name' => 'second', 'arguments' => '{}']],
+            ]], 'finish_reason' => 'tool_calls']]]),
+            'data: [DONE]',
+        ];
+
+        $completion = $this->makeOpenAi($httpClient)->stream(
+            $this->hang(new Thread('test'), Completion::of(UserMessage::of('run'))),
+            Charter::of(),
+        );
+
+        self::assertSame(['call_a', 'call_b'], array_column($completion->output->toolCalls, 'id'));
+        self::assertSame(['first', 'second'], array_column($completion->output->toolCalls, 'name'));
+    }
+
+    public function testStreamRejectsTopLevelListToolArguments(): void
+    {
+        $httpClient = new StubHttpClient();
+        $httpClient->streamLines = [
+            'data: ' . Json::stringify(['choices' => [['delta' => ['tool_calls' => [
+                ['index' => 0, 'id' => 'call_a', 'function' => ['name' => 'first', 'arguments' => '["x"]']],
+            ]], 'finish_reason' => 'tool_calls']]]),
+            'data: [DONE]',
+        ];
+
+        $this->expectException(InvalidToolArgumentsException::class);
+        $this->makeOpenAi($httpClient)->stream(
+            $this->hang(new Thread('test'), Completion::of(UserMessage::of('run'))),
+            Charter::of(),
+        );
+    }
+
     public function testStreamAbortDropsPartialToolCallsWithoutThrowing(): void
     {
         $httpClient = new StubHttpClient();
@@ -2218,6 +2257,7 @@ class OpenAiTest extends TestCase
 
         $body = Json::parse($httpClient->posts[1]['body']);
         $this->assertSame('', $body['messages'][1]['reasoning_content']);
+        self::assertSame('{}', $body['messages'][1]['tool_calls'][0]['function']['arguments']);
         $this->assertArrayHasKey('tool_calls', $body['messages'][1]);
     }
 

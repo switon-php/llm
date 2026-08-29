@@ -524,9 +524,7 @@ class OpenAi extends AbstractLlm
                 'type' => 'function',
                 'function' => [
                     'name' => $toolCall->name,
-                    'arguments' => is_array($toolCall->arguments)
-                        ? json_encode($toolCall->arguments, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)
-                        : $toolCall->arguments,
+                    'arguments' => json_encode((object) $toolCall->arguments, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                 ],
             ];
             if ($toolCall->passback !== []) {
