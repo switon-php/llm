@@ -267,7 +267,7 @@ abstract class AbstractLlm implements LlmInterface
             return;
         }
 
-        // Signal / tool-result rows never reached the provider; a reply with `usage === null`
+        // Only assistant outputs represent model replies. A reply with no usage
         // still counts as the previous measurement slot, so `ideal` goes null instead of reaching back.
         $previous = null;
         $seen = false;
@@ -279,7 +279,7 @@ abstract class AbstractLlm implements LlmInterface
                     $seen = $row === $completion;
                     continue;
                 }
-                if (!$row->output instanceof AssistantMessage) {
+                if (!$row->output instanceof AssistantMessage || $row->forwarded) {
                     continue;
                 }
                 $previous = $row;
@@ -449,9 +449,12 @@ abstract class AbstractLlm implements LlmInterface
 
             if ($streamDelta->usage !== null) {
                 if ($usage === null) {
-                    $usage = $streamDelta->usage;
+                    $usage = clone $streamDelta->usage;
                 } else {
-                    $usage->add($streamDelta->usage);
+                    // Providers report cumulative counters, sometimes split across start and end frames.
+                    foreach (['input', 'output', 'cacheRead', 'cacheWrite', 'reasoning'] as $field) {
+                        $usage->$field = max($usage->$field, $streamDelta->usage->$field);
+                    }
                 }
             }
 

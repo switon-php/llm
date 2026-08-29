@@ -1275,7 +1275,7 @@ class AnthropicTest extends TestCase
                     'role' => 'assistant',
                     'usage' => [
                         'input_tokens' => 460,
-                        'output_tokens' => 0,
+                        'output_tokens' => 1,
                         'cache_read_input_tokens' => 3_085,
                     ],
                 ],
@@ -1292,8 +1292,16 @@ class AnthropicTest extends TestCase
             ]),
         ];
 
-        $completion = $this->makeAnthropic($httpClient)->stream($this->hang(new Thread('test'), Completion::of(UserMessage::of('follow-up'))), Charter::of(), );
+        $frames = [];
+        $completion = $this->makeAnthropic($httpClient)->stream(
+            $this->hang(new Thread('test'), Completion::of(UserMessage::of('follow-up'))),
+            Charter::of(),
+            static function (\Switon\Ai\StreamDelta $delta) use (&$frames): void {
+                $frames[] = $delta;
+            },
+        );
 
+        self::assertSame(1, $frames[0]->usage?->output);
         $this->assertNotNull($completion->usage);
         $this->assertSame(3_545, $completion->usage->input);
         $this->assertSame(124, $completion->usage->output);

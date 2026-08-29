@@ -44,6 +44,26 @@ class StampUsageRatesTest extends TestCase
         $this->assertSame(16_068, $current->usage->input);
     }
 
+    public function testForwardedReplyDoesNotBecomeThePreviousModelStep(): void
+    {
+        $prev = Completion::of(UserMessage::of('hi'), new AssistantMessage('ok'));
+        $prev->usage = new TokenUsage(input: 15_000, output: 100);
+
+        $forwarded = Completion::of(UserMessage::of('delegate'), new AssistantMessage('child'));
+        $forwarded->forwarded = true;
+        $forwarded->usage = new TokenUsage(input: 99_000, output: 1);
+
+        $current = Completion::of(UserMessage::of('next'), new AssistantMessage('done'));
+        $current->usage = new TokenUsage(input: 16_000, output: 40);
+
+        $thread = $this->hang(new Thread('t1'), $prev);
+        $this->hang($thread, $forwarded);
+        $this->hang($thread, $current);
+        $this->stampUsageRates($thread, $current);
+
+        self::assertSame(0.938, $current->usage->ideal);
+    }
+
     public function testNormalToolCallStillStampsIdeal(): void
     {
         $prev = Completion::of(UserMessage::of('hi'), new AssistantMessage('ok'));
