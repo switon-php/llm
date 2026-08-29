@@ -20,6 +20,7 @@ use Switon\Eventing\Severity;
  *
  * Guidance: Listeners may mutate `$completion` before the caller reads it.
  *
+ * @see \Switon\Langfuse\Observability\LlmListener::onCompletionResponded() Optional generation trace (switon/langfuse)
  * @see \Switon\Ai\LlmInterface::complete()
  * @see \Switon\Ai\LlmInterface::stream()
  * @see CompletionRequesting

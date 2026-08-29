@@ -37,6 +37,7 @@ use Throwable;
 
 use function array_is_list;
 use function array_key_exists;
+use function array_pop;
 use function array_unshift;
 use function is_array;
 use function is_string;
@@ -295,7 +296,7 @@ abstract class AbstractLlm implements LlmInterface
     protected function isAsReplyDispatch(Completion $completion): bool
     {
         $toolCalls = $completion->toolCalls();
-        $last = $toolCalls[array_key_last($toolCalls)] ?? null;
+        $last = array_pop($toolCalls);
         if ($last === null) {
             return false;
         }
