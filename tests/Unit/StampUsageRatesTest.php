@@ -119,6 +119,11 @@ class StampUsageRatesTest extends TestCase
             {
             }
 
+            protected function buildWireRequest(CompletionRequesting $requesting): array
+            {
+                return ['', [], ''];
+            }
+
             protected function streamDeltaFromFrame(array $decoded): ?StreamDelta
             {
                 return null;
