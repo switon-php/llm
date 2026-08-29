@@ -90,7 +90,7 @@ class CodexImporter implements ImporterInterface
                 }
                 continue;
             }
-            if ($current === null || !isset($providers[$current])) {
+            if ($current === null) {
                 continue;
             }
             if ($key === 'base_url') {
